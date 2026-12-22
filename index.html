@@ -89,6 +89,21 @@ body {
 	text-align: center;
 	z-index: 1;
 }
+
+#fs {
+	position: absolute;
+	right: 12px;
+	top: 72px;
+	z-index: 5;
+	display: none;
+	padding: 10px 14px;
+	border: 1px solid rgba(255, 255, 255, 0.35);
+	border-radius: 4px;
+	background: rgba(20, 20, 20, 0.6);
+	color: #fff;
+	font: 15px 'Noto Sans', Arial, sans-serif;
+	cursor: pointer;
+}
 		</style>
 		<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
 <link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
@@ -103,12 +118,50 @@ body {
 			Your browser does not support JavaScript.
 		</noscript>
 
+		<button id="fs" type="button">Full screen (L)</button>
+
 		<div id="status">
 			<img id="status-splash" class="show-image--true fullsize--true use-filter--true" src="index.png" alt="">
 			<progress id="status-progress"></progress>
 			<div id="status-notice"></div>
 		</div>
 
+		<script>
+// full screen: the button, or L while the mouse is steering. Hidden where the browser can't do it (iPhones).
+(function () {
+	const b = document.getElementById('fs');
+	const el = document.documentElement;
+	const canDo = document.fullscreenEnabled || document.webkitFullscreenEnabled;
+	const isOn = () => document.fullscreenElement || document.webkitFullscreenElement;
+	function flip() {
+		const f = isOn() ? (document.exitFullscreen || document.webkitExitFullscreen).call(document)
+			: (el.requestFullscreen || el.webkitRequestFullscreen).call(el);
+		if (f && f.catch) {
+			f.catch((e) => {
+				console.warn('full screen: ' + e.message);
+				b.textContent = 'Press F11 for full screen';
+				setTimeout(label, 5000);
+			});
+		}
+		document.getElementById('canvas').focus();
+	}
+	function label() {
+		b.textContent = isOn() ? 'Exit full screen (L)' : 'Full screen (L)';
+	}
+	if (!canDo) {
+		return;
+	}
+	b.style.display = 'block';
+	b.addEventListener('click', flip);
+	window.addEventListener('keydown', (e) => {
+		if (e.code === 'KeyL' && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
+			flip();
+		}
+	}, true);
+	document.addEventListener('fullscreenchange', label);
+	document.addEventListener('webkitfullscreenchange', label);
+}());
+		</script>
 		<script src="index.js"></script>
 		<script>
 const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":632546432,"index.wasm":43699190},"focusCanvas":true,"gdextensionLibs":[]};
@@ -201,31 +254,54 @@ const engine = new Engine(GODOT_CONFIG);
 		setStatusMode('progress');
 		// The castle is one big pack file, cut into parts (GitHub takes files up to 100 MB): fetch them in turn,
 		// join them, and hand the whole pack to the engine.
-		const PACK_VERSION = 18;
-		const PACK_PARTS = 8;
-		const PACK_SIZE = 664263040;
+		// Each part is zipped (.gz) and unzipped here as it arrives; three come down at once.
+		const PACK_VERSION = 19;
+		const PACK_PARTS = 7;
+		const PACK_SIZE = 609222752;
+		const PART_SIZE = 94371840;
+		const ZIP_SIZE = 442015788;
 		async function fetchPack() {
+			if (typeof DecompressionStream === 'undefined') {
+				throw new Error('This browser is too old for the castle. Please update it, or try Chrome, Edge, Firefox or Safari 16.4 or newer.');
+			}
 			const buf = new Uint8Array(PACK_SIZE);
 			let got = 0;
-			for (let i = 0; i < PACK_PARTS; i++) {
-				const r = await fetch('index.pck.part' + i + '?v=' + PACK_VERSION);
+			let next = 0;
+			async function part(i) {
+				const r = await fetch('index.pck.part' + i + '.gz?v=' + PACK_VERSION);
 				if (!r.ok) {
 					throw new Error('Could not load part ' + (i + 1) + ' of the castle (' + r.status + ')');
 				}
-				const reader = r.body.getReader();
+				const count = new TransformStream({
+					transform(chunk, ctl) {
+						got += chunk.length;
+						statusProgress.value = got;
+						statusProgress.max = ZIP_SIZE;
+						setStatusNotice('Loading the castle: ' + Math.round(got / 1048576) + ' of ' + Math.round(ZIP_SIZE / 1048576) + ' MB');
+						statusNotice.style.display = 'block';
+						ctl.enqueue(chunk);
+					},
+				});
+				const reader = r.body.pipeThrough(count).pipeThrough(new DecompressionStream('gzip')).getReader();
+				let at = i * PART_SIZE;
 				for (;;) {
 					const { done, value } = await reader.read();
 					if (done) {
 						break;
 					}
-					buf.set(value, got);
-					got += value.length;
-					statusProgress.value = got;
-					statusProgress.max = PACK_SIZE;
-					setStatusNotice('Loading the castle: ' + Math.round(got / 1048576) + ' of ' + Math.round(PACK_SIZE / 1048576) + ' MB');
-					statusNotice.style.display = 'block';
+					buf.set(value, at);
+					at += value.length;
+				}
+				if (at !== Math.min((i + 1) * PART_SIZE, PACK_SIZE)) {
+					throw new Error('Part ' + (i + 1) + ' of the castle did not arrive whole. Please reload the page.');
 				}
 			}
+			async function worker() {
+				while (next < PACK_PARTS) {
+					await part(next++);
+				}
+			}
+			await Promise.all([worker(), worker(), worker()]);
 			return buf;
 		}
 		Promise.all([engine.init('index'), fetchPack()]).then(([, buf]) => {
