@@ -146,11 +146,12 @@ body {
 		document.getElementById('canvas').focus();
 	}
 	function label() {
-		b.textContent = isOn() ? 'Exit full screen (L)' : 'Full screen (L)';
+		b.textContent = (isOn() ? 'Exit full screen' : 'Full screen') + (navigator.maxTouchPoints > 1 && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ? '' : ' (L)');
 	}
 	if (!canDo) {
 		return;
 	}
+	label();
 	b.style.display = 'block';
 	b.addEventListener('click', flip);
 	window.addEventListener('keydown', (e) => {
@@ -255,11 +256,37 @@ const engine = new Engine(GODOT_CONFIG);
 		// The castle is one big pack file, cut into parts (GitHub takes files up to 100 MB): fetch them in turn,
 		// join them, and hand the whole pack to the engine.
 		// Each part is zipped (.gz) and unzipped here as it arrives; three come down at once.
-		const PACK_VERSION = 19;
-		const PACK_PARTS = 7;
-		const PACK_SIZE = 609222752;
+		const PACK_VERSION = 20;
+		// Phones get their own download: the same castle with half-size pictures in the format phone chips read.
+		// The game leaves out pictures the browser can't read, so what this browser can read has the last word.
+		// ?phone or ?pc at the end of the address picks one by hand.
+		const PACKS = {
+			pc: { file: 'index.pck', parts: 7, size: 609233264, zip: 442033414 },
+			phone: { file: 'phone.pck', parts: 4, size: 362590497, zip: 309660101 },
+		};
 		const PART_SIZE = 94371840;
-		const ZIP_SIZE = 442015788;
+		const asked = new URLSearchParams(window.location.search);
+		const isPhone = asked.has('phone') || (!asked.has('pc') && (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+			|| (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1)));
+		const canRead = (function () {
+			try {
+				const gl = document.createElement('canvas').getContext('webgl2');
+				const can = { pc: !!gl.getExtension('WEBGL_compressed_texture_s3tc'), phone: !!gl.getExtension('WEBGL_compressed_texture_etc') };
+				gl.getExtension('WEBGL_lose_context').loseContext();
+				return can;
+			} catch (e) {
+				return { pc: true, phone: true };
+			}
+		}());
+		const first = isPhone ? 'phone' : 'pc';
+		const other = isPhone ? 'pc' : 'phone';
+		const packName = !canRead[first] && canRead[other] ? other : first;
+		console.log('castle pack: ' + packName + (isPhone ? ' (on a phone)' : '') + ', can read ' + JSON.stringify(canRead));
+		window.castlePack = (packName === 'phone' ? 'phone pictures' : 'computer pictures') + (canRead[packName] ? '' : ' (this browser CANNOT read them)');
+		const PACK = PACKS[packName];
+		const PACK_PARTS = PACK.parts;
+		const PACK_SIZE = PACK.size;
+		const ZIP_SIZE = PACK.zip;
 		async function fetchPack() {
 			if (typeof DecompressionStream === 'undefined') {
 				throw new Error('This browser is too old for the castle. Please update it, or try Chrome, Edge, Firefox or Safari 16.4 or newer.');
@@ -268,7 +295,7 @@ const engine = new Engine(GODOT_CONFIG);
 			let got = 0;
 			let next = 0;
 			async function part(i) {
-				const r = await fetch('index.pck.part' + i + '.gz?v=' + PACK_VERSION);
+				const r = await fetch(PACK.file + '.part' + i + '.gz?v=' + PACK_VERSION);
 				if (!r.ok) {
 					throw new Error('Could not load part ' + (i + 1) + ' of the castle (' + r.status + ')');
 				}
@@ -307,7 +334,7 @@ const engine = new Engine(GODOT_CONFIG);
 		Promise.all([engine.init('index'), fetchPack()]).then(([, buf]) => {
 			setStatusNotice('Building the castle - this takes a little while');
 			return engine.preloadFile(buf.buffer, 'index.pck');
-		}).then(() => engine.start({ 'args': ['--main-pack', 'index.pck'] })).then(() => {
+		}).then(() => engine.start({ 'args': ['--main-pack', 'index.pck'].concat(isPhone ? ['--', 'webphone'] : []) })).then(() => {
 			setStatusMode('hidden');
 		}, displayFailureNotice);
 	}
