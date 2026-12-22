@@ -201,9 +201,9 @@ const engine = new Engine(GODOT_CONFIG);
 		setStatusMode('progress');
 		// The castle is one big pack file, cut into parts (GitHub takes files up to 100 MB): fetch them in turn,
 		// join them, and hand the whole pack to the engine.
-		const PACK_VERSION = 17;
-		const PACK_PARTS = 7;
-		const PACK_SIZE = 643483312;
+		const PACK_VERSION = 18;
+		const PACK_PARTS = 8;
+		const PACK_SIZE = 664263040;
 		async function fetchPack() {
 			const buf = new Uint8Array(PACK_SIZE);
 			let got = 0;
